@@ -1,1 +1,12 @@
 @import "tailwindcss";
+
+/* Evita el fondo blanco al abrir la app instalada y al hacer rebote de scroll */
+html {
+  background-color: #ad46ff;
+}
+
+/* Deja libres la muesca y la barra de inicio cuando se usa a pantalla completa */
+.safe-area {
+  padding: max(1rem, env(safe-area-inset-top)) max(1rem, env(safe-area-inset-right))
+    max(1rem, env(safe-area-inset-bottom)) max(1rem, env(safe-area-inset-left));
+}

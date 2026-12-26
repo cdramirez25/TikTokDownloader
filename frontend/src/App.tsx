@@ -7,6 +7,7 @@ import type {
   WakeServerFunction,
   Platform
 } from './types'
+import { createVideoFile, downloadFile, needsShareSheet } from './saveVideo'
 
 const TIKTOK_ICON = (
   <svg className="w-4 h-4" viewBox="0 0 24 24" fill="currentColor">
@@ -34,6 +35,7 @@ function App() {
   const [downloading, setDownloading] = useState(false)
   const [error, setError] = useState('')
   const [videoData, setVideoData] = useState<VideoData | null>(null)
+  const [readyFile, setReadyFile] = useState<File | null>(null)
   const [cooldown, setCooldown] = useState(0)
   const [serverStatus, setServerStatus] = useState<ServerStatus>({
     isAwake: false,
@@ -139,6 +141,7 @@ function App() {
   const performVideoSearch = async () => {
     setError('')
     setVideoData(null)
+    setReadyFile(null)
 
     if (!url.trim()) {
       setError('Por favor ingresa una URL de TikTok o Instagram')
@@ -206,15 +209,15 @@ function App() {
         throw new Error(errorData.detail || 'Error al descargar el video')
       }
 
-      const blob = await response.blob()
-      const downloadUrl = window.URL.createObjectURL(blob)
-      const link = document.createElement('a')
-      link.href = downloadUrl
-      link.download = `${videoData.title.slice(0, 50)}_HD.mp4`
-      document.body.appendChild(link)
-      link.click()
-      document.body.removeChild(link)
-      window.URL.revokeObjectURL(downloadUrl)
+      const file = createVideoFile(await response.blob(), videoData.title)
+
+      if (needsShareSheet(file)) {
+        // iOS solo abre la hoja de compartir con un toque directo del usuario,
+        // y el de "Descargar" ya caducó mientras bajaba el video.
+        setReadyFile(file)
+      } else {
+        downloadFile(file)
+      }
 
       setCooldown(15)
       setRetryCount(0)
@@ -235,6 +238,20 @@ function App() {
     await performVideoDownload()
   }
 
+  const handleSaveToPhotos = async () => {
+    if (!readyFile) return
+    setError('')
+
+    try {
+      await navigator.share({ files: [readyFile] })
+    } catch (err) {
+      // AbortError: el usuario cerró la hoja sin elegir nada
+      if (err instanceof Error && err.name === 'AbortError') return
+      console.error('Error al guardar:', err)
+      setError('No se pudo abrir el menú para guardar el video. Intenta nuevamente.')
+    }
+  }
+
   const isDisabled = loading || downloading || cooldown > 0 || serverStatus.isWaking
 
   const platformBadge = detectedPlatform === 'tiktok' ? (
@@ -250,7 +267,7 @@ function App() {
   ) : null
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-purple-500 via-pink-500 to-red-500 flex flex-col justify-between p-4">
+    <div className="safe-area min-h-dvh bg-gradient-to-br from-purple-500 via-pink-500 to-red-500 flex flex-col justify-between">
       <div className="flex-1 flex items-center justify-center">
         <div className="max-w-2xl w-full">
 
@@ -461,43 +478,60 @@ function App() {
                   </div>
                 </div>
 
-                <button
-                  onClick={handleDownload}
-                  disabled={isDisabled}
-                  className="w-full bg-green-500 text-white font-semibold py-3 px-6 rounded-xl hover:bg-green-600 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer transition-all transform hover:scale-[1.02] active:scale-[0.98] shadow-lg flex items-center justify-center"
-                >
-                  {downloading ? (
-                    <span className="flex items-center justify-center">
-                      <svg className="animate-spin h-5 w-5 mr-3" viewBox="0 0 24 24">
-                        <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" fill="none" />
-                        <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
-                      </svg>
-                      {serverStatus.isWaking ? 'Despertando servidor...' : 'Descargando en máxima calidad...'}
-                    </span>
-                  ) : serverStatus.isWaking ? (
-                    <span className="flex items-center justify-center">
-                      <svg className="animate-spin h-5 w-5 mr-3" viewBox="0 0 24 24">
-                        <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" fill="none" />
-                        <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
-                      </svg>
-                      Iniciando servidor...
-                    </span>
-                  ) : cooldown > 0 ? (
-                    <span className="flex items-center justify-center">
-                      <svg className="h-5 w-5 mr-2" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
-                      </svg>
-                      Espera {cooldown}s para descargar
-                    </span>
-                  ) : (
-                    <>
+                {readyFile ? (
+                  <div className="space-y-2">
+                    <button
+                      onClick={handleSaveToPhotos}
+                      className="w-full bg-green-500 text-white font-semibold py-3 px-6 rounded-xl hover:bg-green-600 cursor-pointer transition-all active:scale-[0.98] shadow-lg flex items-center justify-center"
+                    >
                       <svg className="w-5 h-5 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1M8 8l4-4m0 0l4 4m-4-4v12" />
                       </svg>
-                      Descargar Video en Máxima Calidad HD
-                    </>
-                  )}
-                </button>
+                      Guardar en Fotos
+                    </button>
+                    <p className="text-center text-gray-500 text-xs">
+                      Video listo. En el menú que se abre, elige «Guardar video».
+                    </p>
+                  </div>
+                ) : (
+                  <button
+                    onClick={handleDownload}
+                    disabled={isDisabled}
+                    className="w-full bg-green-500 text-white font-semibold py-3 px-6 rounded-xl hover:bg-green-600 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer transition-all transform hover:scale-[1.02] active:scale-[0.98] shadow-lg flex items-center justify-center"
+                  >
+                    {downloading ? (
+                      <span className="flex items-center justify-center">
+                        <svg className="animate-spin h-5 w-5 mr-3" viewBox="0 0 24 24">
+                          <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" fill="none" />
+                          <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
+                        </svg>
+                        {serverStatus.isWaking ? 'Despertando servidor...' : 'Descargando en máxima calidad...'}
+                      </span>
+                    ) : serverStatus.isWaking ? (
+                      <span className="flex items-center justify-center">
+                        <svg className="animate-spin h-5 w-5 mr-3" viewBox="0 0 24 24">
+                          <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" fill="none" />
+                          <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
+                        </svg>
+                        Iniciando servidor...
+                      </span>
+                    ) : cooldown > 0 ? (
+                      <span className="flex items-center justify-center">
+                        <svg className="h-5 w-5 mr-2" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+                        </svg>
+                        Espera {cooldown}s para descargar
+                      </span>
+                    ) : (
+                      <>
+                        <svg className="w-5 h-5 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+                        </svg>
+                        Descargar Video en Máxima Calidad HD
+                      </>
+                    )}
+                  </button>
+                )}
               </div>
             )}
           </div>
